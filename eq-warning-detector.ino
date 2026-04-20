@@ -10,7 +10,7 @@
 
 // Definisi Perangkat Keras
 #define BUZZER_1_PIN 25
-#define BUZZER_2_PIN 26
+// #define BUZZER_2_PIN 26
 #define ONBOARD_LED 2
 
 // Alokasi Objek
@@ -20,6 +20,7 @@ FirebaseAuth firebaseAuth;
 FirebaseConfig firebaseConfig;
 
 const float THRESHOLD_ACCEL = 15.0;
+bool status_gempa_terakhir = false;
 
 // Fungsi Utilitas: Cetak Log Serial Terkondisi
 void debugLog(String prefix, String message) {
@@ -40,11 +41,11 @@ void setup() {
   debugLog("SYS", "Memulai Inisialisasi Perangkat Keras...");
 
   pinMode(BUZZER_1_PIN, OUTPUT);
-  pinMode(BUZZER_2_PIN, OUTPUT);
+  // pinMode(BUZZER_2_PIN, OUTPUT);
   pinMode(ONBOARD_LED, OUTPUT);
 
   digitalWrite(BUZZER_1_PIN, LOW);
-  digitalWrite(BUZZER_2_PIN, LOW);
+  // digitalWrite(BUZZER_2_PIN, LOW);
   digitalWrite(ONBOARD_LED, HIGH); // Indikator Proses Setup
 
   // Inisialisasi Sensor
@@ -92,7 +93,6 @@ void loop() {
                            pow(event.acceleration.y, 2) +
                            pow(event.acceleration.z, 2));
 
-  // Pemantauan Data Mentah (Hanya aktif jika DEBUG_MODE = 1)
   #if DEBUG_MODE
   Serial.print("X:"); Serial.print(event.acceleration.x); Serial.print("\t");
   Serial.print("Y:"); Serial.print(event.acceleration.y); Serial.print("\t");
@@ -100,32 +100,38 @@ void loop() {
   Serial.print("Total:"); Serial.println(total_accel);
   #endif
 
-  // Logika Evaluasi
+  // Logika Evaluasi dengan State Change
   if (total_accel > THRESHOLD_ACCEL) {
-    debugLog("ALERT", "Ambang batas terlampaui: " + String(total_accel) + " m/s2");
-
     digitalWrite(BUZZER_1_PIN, HIGH);
-    digitalWrite(BUZZER_2_PIN, HIGH);
+    // digitalWrite(BUZZER_2_PIN, HIGH);
+    digitalWrite(ONBOARD_LED, HIGH);
 
-    // Transmisi Firebase dengan Penanganan Kesalahan
-    if (Firebase.setFloat(firebaseData, "/sensor/adxl345/total", total_accel)) {
-      debugLog("DB_OK", "Data percepatan ditulis ke cloud.");
-    } else {
-      debugLog("DB_ERR", firebaseData.errorReason());
+    // Blok Transmisi: Hanya dieksekusi satu kali saat transisi dari Aman -> Bahaya
+    if (status_gempa_terakhir == false) {
+      debugLog("ALERT", "Ambang batas terlampaui: " + String(total_accel) + " m/s2");
+
+      if (Firebase.setFloat(firebaseData, "/sensor/adxl345/total", total_accel)) {
+        debugLog("DB_OK", "Data percepatan ditulis ke cloud.");
+      } else {
+        debugLog("DB_ERR", firebaseData.errorReason());
+      }
+      Firebase.setBool(firebaseData, "/status/gempa", true);
+
+      status_gempa_terakhir = true; // Perbarui memori status
     }
-
-    Firebase.setBool(firebaseData, "/status/gempa", true);
-
-    digitalWrite(ONBOARD_LED, HIGH); // Indikator Aktuasi Aktif
     delay(1000);
   } else {
     digitalWrite(BUZZER_1_PIN, LOW);
-    digitalWrite(BUZZER_2_PIN, LOW);
-
-    // Transmisi reset status Firebase (Dievaluasi untuk mencegah spam log)
-    Firebase.setBool(firebaseData, "/status/gempa", false);
-
+    // digitalWrite(BUZZER_2_PIN, LOW);
     digitalWrite(ONBOARD_LED, LOW);
+
+    // Blok Transmisi: Hanya dieksekusi satu kali saat transisi dari Bahaya -> Aman
+    if (status_gempa_terakhir == true) {
+      Firebase.setBool(firebaseData, "/status/gempa", false);
+      debugLog("SYS", "Status dikembalikan ke kondisi normal.");
+
+      status_gempa_terakhir = false; // Perbarui memori status
+    }
   }
 
   delay(100);
